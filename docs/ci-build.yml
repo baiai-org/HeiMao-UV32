@@ -1,0 +1,24 @@
+name: Build HeiMao-UV32
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm python3
+      - name: Build HeiMao-UV32 firmware
+        run: python3 src/build_zh.py
+      - name: Verify firmware artifact
+        run: ls -lh firmware/HeiMao-UV32.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HeiMao-UV32-firmware
+          path: firmware/HeiMao-UV32.bin
+      - name: Test POCSAG decoder
+        run: cc -Wall -Wextra -Werror tests/test_pocsag_rx.c -o /tmp/test-pocsag && /tmp/test-pocsag

@@ -1,0 +1,8 @@
+*.o
+*.elf
+*.map
+__pycache__/
+src/main_zh.c
+src/pager_app_zh.h
+src/wavex-uv32.bin
+tools/HeiMao-UV32-Tool.exe
