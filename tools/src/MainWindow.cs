@@ -85,7 +85,7 @@ namespace HeiMaoUV32Tool
             "概览与刷机", "信道与中文分区", "双向 6 段均衡器 (EQ)", "整机参数与 15 键自定义", "开机画面与开机音", "发射尾音工作室"
         };
         private static readonly string[] PageSubs = {
-            "一键免按键刷入 HeiMao-UV32 v1.7 固件、中文字库、超清黑猫图与整机无损备份",
+            "一键免按键刷入 HeiMao-UV32 v1.7.2 固件、中文字库、超清黑猫图与整机无损备份",
             "收发亚音全选项分离（模拟/数字N/数字I 零手填）· 支持 1–1000 中文信道搜索、分区筛选与批量设置",
             "已移除冲突的「音色风格」，底层锁定纯净基准，手台听感与发话音色 100% 由 EQ 掌控",
             "射频、音频、显示、APRS 与 15 键短/长按同包统一读写，连接后自动同步手台真实值",
@@ -107,7 +107,7 @@ namespace HeiMaoUV32Tool
 
         public MainWindow()
         {
-            Title = "HeiMao-UV32 Studio  v1.7";
+            Title = "HeiMao-UV32 Studio  v1.7.2";
             Width = 1360; Height = 820;
             MinWidth = 1140; MinHeight = 700;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -146,7 +146,7 @@ namespace HeiMaoUV32Tool
             // Brand header
             var brand = new StackPanel { Margin = new Thickness(6, 0, 0, 18) };
             brand.Children.Add(new TextBlock { Text = "HeiMao-UV32", FontSize = 19, FontWeight = FontWeights.Bold, Foreground = WpfTheme.BrViolet });
-            brand.Children.Add(new TextBlock { Text = "Open Firmware Studio · v1.7", FontSize = 11.5, Foreground = WpfTheme.BrSub, Margin = new Thickness(0, 2, 0, 0) });
+            brand.Children.Add(new TextBlock { Text = "Open Firmware Studio · v1.7.2", FontSize = 11.5, Foreground = WpfTheme.BrSub, Margin = new Thickness(0, 2, 0, 0) });
             DockPanel.SetDock(brand, Dock.Top);
             sideDock.Children.Add(brand);
 
@@ -293,7 +293,7 @@ namespace HeiMaoUV32Tool
             _prog = new ProgressBar { Width = 130, Height = 6, Maximum = 100, Foreground = WpfTheme.BrBlue, Background = WpfTheme.BrPill, BorderThickness = new Thickness(0), Margin = new Thickness(10, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
             DockPanel.SetDock(_prog, Dock.Right);
 
-            _lblLastStatus = new TextBlock { Text = "就绪 · 内置 HeiMao-UV32 v1.7 固件、中文字库与超清黑猫图", FontSize = 11.5, Foreground = WpfTheme.BrSub, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12, 0, 10, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+            _lblLastStatus = new TextBlock { Text = "就绪 · 内置 HeiMao-UV32 v1.7.2 固件、中文字库与超清黑猫图", FontSize = 11.5, Foreground = WpfTheme.BrSub, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12, 0, 10, 0), TextTrimming = TextTrimming.CharacterEllipsis };
 
             botDock.Children.Add(_tgMonitor);
             botDock.Children.Add(_lblTelemetry);
@@ -315,7 +315,7 @@ namespace HeiMaoUV32Tool
             LoadConfigToUi(_cfg);
             UpdateBootPreview();
             SwitchPage(0);
-            LogMsg("HeiMao-UV32 Studio v1.7 (过中继尾音穿透 · 亚音0关/快进/DCS-I · 两级分区 · 大字模式 · 0.2W/高音EQ) 已启动。");
+            LogMsg("HeiMao-UV32 Studio v1.7.2 (中继发射防断续 · 中继接收不丢开头/不漏话 · 省电/双守/亚音深度优化) 已启动。");
         }
 
         private void SwitchPage(int idx)
@@ -356,14 +356,14 @@ namespace HeiMaoUV32Tool
             int picLen = (RadioProtocol.GetEmbeddedResource("heimao-boot.bin") ?? new byte[0]).Length;
 
             var fStack = new StackPanel();
-            var btnAll = WpfTheme.MakeBtn("一键工厂全量刷机（清空所有数据 + 刷入 v1.7 固件/字库/黑猫图）", "BtnViolet", (s, e) =>
+            var btnAll = WpfTheme.MakeBtn("一键工厂全量刷机（清空所有数据 + 刷入 v1.7.2 固件/字库/黑猫图）", "BtnViolet", (s, e) =>
             {
                 if (MessageBox.Show(
                     "「一键工厂全量刷机」将彻底清空手台所有历史数据：\n" +
                     "• 清除全部外置信道与 15 个中文分区\n" +
                     "• 清除历史参数、频差、15 键自定义、自定义开机音与尾音\n" +
-                    "• 恢复 v1.7 全新出厂默认值（2.5kHz步进 / 双守开 / 收发人声EQ / 省电开）\n" +
-                    "• 全新写入 v1.7 固件 + GB2312 字库 + HMP2 超清黑猫图\n\n" +
+                    "• 恢复 v1.7.2 全新出厂默认值（2.5kHz步进 / 双守开 / 收发人声EQ / 省电关）\n" +
+                    "• 全新写入 v1.7.2 固件 + GB2312 字库 + HMP2 超清黑猫图\n\n" +
                     "（不会破坏出厂射频校准；若需保留信道请先点右侧导出备份，或使用「仅刷内置固件」无损升级）\n\n确定要执行工厂全新刷机吗？",
                     "工厂全新刷机确认", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
                     RunTask("一键工厂全量刷机", DoFlashAll);
@@ -373,7 +373,7 @@ namespace HeiMaoUV32Tool
 
             var subBtns = new Grid { Margin = new Thickness(0, 0, 0, 16) };
             for (int i = 0; i < 3; i++) subBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var bFw = WpfTheme.MakeBtn("仅刷内置 v1.7 固件", "BtnBlue", (s, e) => RunTask("刷入内置固件", () => DoFlashFw(RadioProtocol.GetEmbeddedResource("HeiMao-UV32.bin"))), null, new Thickness(0, 0, 6, 0));
+            var bFw = WpfTheme.MakeBtn("仅刷内置 v1.7.2 固件", "BtnBlue", (s, e) => RunTask("刷入内置固件", () => DoFlashFw(RadioProtocol.GetEmbeddedResource("HeiMao-UV32.bin"))), null, new Thickness(0, 0, 6, 0));
             bFw.Height = 36;
             var bExt = WpfTheme.MakeBtn("刷入外部 .bin...", "BtnSoft", (s, e) => { var ofd = new OpenFileDialog { Filter = "UV-32 固件 (*.bin)|*.bin" }; if (ofd.ShowDialog() == true) RunTask("刷入外部固件", () => DoFlashFw(File.ReadAllBytes(ofd.FileName))); }, null, new Thickness(3, 0, 3, 0));
             bExt.Height = 36;
@@ -393,7 +393,7 @@ namespace HeiMaoUV32Tool
                 Text = string.Format(
                     "• 免按键软进刷机：已运行 HeiMao / WaveX 固件时自动重启进入 Bootloader，全程无需按手台键。\n" +
                     "• 原厂固件首次刷入：点击上方按钮后，关闭手台再重新开机即可自动捕获并刷入。\n" +
-                    "• 内置最新资源：HeiMao-UV32 v1.7 ({0:N0} B) · GB2312 字库 ({1:N0} B) · HMP2 超清黑猫图 ({2:N0} B)", fwLen, hzLen, picLen)
+                    "• 内置最新资源：HeiMao-UV32 v1.7.2 ({0:N0} B) · GB2312 字库 ({1:N0} B) · HMP2 超清黑猫图 ({2:N0} B)", fwLen, hzLen, picLen)
             };
             fStack.Children.Add(infoBox);
 
@@ -1110,7 +1110,9 @@ namespace HeiMaoUV32Tool
                 rp.QuitLink();
             }
             string fid = string.Format("{0:X2} {1:X2} {2:X2}", st.FlashId[0], st.FlashId[1], st.FlashId[2]);
-            string ver = st.IsHeiMao ? (st.VerMaj <= 5 ? string.Format("HeiMao-UV32 v{0}.{1}", st.VerMaj, st.VerMin) : "HeiMao-UV32 v1.5") : string.Format("WaveX v{0}.{1}", st.VerMaj, st.VerMin);
+            string ver = st.IsHeiMao
+                ? (st.VerMaj <= 5 ? (st.VerPatch > 0 ? string.Format("HeiMao-UV32 v{0}.{1}.{2}", st.VerMaj, st.VerMin, st.VerPatch) : string.Format("HeiMao-UV32 v{0}.{1}", st.VerMaj, st.VerMin)) : "HeiMao-UV32 v1.5")
+                : string.Format("WaveX v{0}.{1}", st.VerMaj, st.VerMin);
             string bootDesc = st.HasBootPic ? st.BootFormat : st.HasBootText ? ("纯全屏呼号: " + st.BootLine1) : "出厂默认画面";
             if (st.HasCustomBootAudio) bootDesc += string.Format(" · 原声({0:0.0}s)", st.BootAudioSec);
             string rogDesc = st.HasCustomRoger
@@ -1150,7 +1152,7 @@ namespace HeiMaoUV32Tool
             byte[] fw = RadioProtocol.GetEmbeddedResource("HeiMao-UV32.bin");
             byte[] font = RadioProtocol.GetEmbeddedResource("wavex-hz-font.bin");
             byte[] pic = RadioProtocol.GetEmbeddedResource("heimao-boot.bin");
-            LogMsg("步骤 1/4：刷入 HeiMao-UV32 v1.7 主固件...");
+            LogMsg("步骤 1/4：刷入 HeiMao-UV32 v1.7.2 主固件...");
             using (var rp = OpenRadio()) rp.FlashFirmware(fw, (k, n) => SetProgress(k * 30 / n, 100));
             LogMsg("等待手台重启就绪 (2.8 秒)..."); Thread.Sleep(2800);
             using (var rp = OpenRadio())

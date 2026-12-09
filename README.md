@@ -3,7 +3,7 @@
 > **Baofeng UV-32 开源全简体中文固件 & 原生 Windows 一体化写频刷机工具**  
 > *Open-source Simplified Chinese custom firmware & native WPF companion studio for the Baofeng UV-32, forked from [uv32-wavex/wavex-uv32](https://github.com/uv32-wavex/wavex-uv32) (v8.5f).*
 
-[![Version](https://img.shields.io/badge/version-v1.7.0-blue.svg)](../../releases)
+[![Version](https://img.shields.io/badge/version-v1.7.2-blue.svg)](../../releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-green.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Hardware-Baofeng%20UV--32-orange.svg)](#%EF%B8%8F-外置-2-mb-spi-flash-布局)
 [![Tool](https://img.shields.io/badge/Windows%20Tool-Native%20WPF%20Single--File-purple.svg)](#%EF%B8%8F-上位机工具heimao-uv32-toolexe)
@@ -37,7 +37,7 @@
 - **静噪与发射保护**：支持原厂噪信比静噪与场强静噪切换、尾音消除（Tail Cut）、发射超时保护（TX TOT）、遇忙禁发（Busy Lock）、发射频段限制（TX Band）、1750 Hz 中继开启音、语音扰频（Scrambler）。
 
 ### 4. 双向 6 段 EQ 音频调音与中继友好尾音
-- **独立收发 6 段均衡器（RX EQ / TX EQ）**：内置 **标准 / 人声 / 高音（`-8, -6, 0, +4, +6, +6`）/ 柔和** 4 套预设及上位机自定义曲线，出厂默认收发均为**人声**增强；支持麦克风增益（Mic）、音频输出电平（Audio）及 VOX 声控发射调节。
+- **独立收发 6 段均衡器（RX EQ / TX EQ）**：底层内置「清亮（Clear）」音频基准并针对中继台优化发射频偏与 3 kHz 滤波，内置 **标准 / 人声 / 高音（`-8, -6, 0, +4, +6, +6`）/ 柔和** 4 套预设及上位机自定义曲线，出厂默认收发均为**人声**增强；支持麦克风增益（Mic）、音频输出电平（Audio）及 VOX 声控发射调节。
 - **中继友好型尾音（Roger Beep）**：内置 12 套经典厂商尾音、MDC1200 信令与来电 ID 显示（Caller ID），并支持上位机写入自定义 `HMR3` 旋律尾音；尾音发射前后自动保持载波与亚音保护时间，确保过中继不掉线。
 
 ### 5. 内置 16 合一实用工具箱（2 页 × 8 卡片）
@@ -67,7 +67,7 @@
 ### 7. 5 大分类主菜单（57 项）+ 15 键全自定义 + 蓝牙互联
 - 宝峰风格 5 标签分组菜单（`01–10 常用射频`、`11–19 专业与扫描`、`20–30 音频与信令`、`31–41 显示与系统`、`42–57 按键自定义与复位`），支持输入两位数字 `01–57` 快捷直达。
 - 全部 **15 个短/长按实体键槽位** 均可在手台菜单或上位机中自由绑定 24 种动作。
-- 内置蓝牙串口连接、省电模式（默认开启）、时区设置、顶部旋钮功能自定义；已移除手台菜单内的误触重置项，防止误清空开机图与尾音。
+- 内置蓝牙串口连接、省电模式（默认关闭，保障中继台接收不丢字，可在菜单按需开启）、时区设置、顶部旋钮功能自定义；已移除手台菜单内的误触重置项，防止误清空开机图与尾音。
 
 ### 8.全频段频率解锁
 - 该项不做说明，请自我探索。
@@ -114,7 +114,7 @@
 
 ## ⌨️ 常用按键速查（固件出厂默认值）
 
-> 以下为 `HeiMao-UV32 v1.7` 源码内置的**真实默认按键映射**。其中 **15 个可编程槽位** 均可在手台「主菜单 → 第 5 栏（按键）」或上位机工具中自由更改为 24 种功能之一。
+> 以下为 `HeiMao-UV32 v1.7.2` 源码内置的**真实默认按键映射**。其中 **15 个可编程槽位** 均可在手台「主菜单 → 第 5 栏（按键）」或上位机工具中自由更改为 24 种功能之一。
 
 ### 固定按键
 | 按键 | 主界面功能 |
@@ -149,8 +149,8 @@ python src/build_zh.py
 ```
 编译产物输出至 `firmware/HeiMao-UV32.bin`，并自动校验：
 - 零编译警告（`-Wall -Wextra -Werror`）
-- 片内 Flash 占用 `≤ 122,880 B`（120 块，当前 `122,024 B`，余量 `856 B`）
-- 片内 RAM `.bss` 占用 `≤ 4,096 B`（当前 `3,300 B`，余量 `796 B`）
+- 片内 Flash 占用 `≤ 122,880 B`（120 块，当前 `121,884 B`，余量 `996 B`）
+- 片内 RAM `.bss` 占用 `≤ 4,096 B`（当前 `3,308 B`，余量 `788 B`）
 
 ### 2. 编译 Windows 原生上位机（Windows）
 无需安装 Visual Studio 或 .NET SDK，直接调用 Windows 系统自带的 `csc.exe`：

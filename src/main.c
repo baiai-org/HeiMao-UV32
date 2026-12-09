@@ -929,7 +929,8 @@ static inline const WxCfg *wxcfg(void)
     return p;
 }
 #define RX_LOCK (wxcfg()->flags & 1u)
-#define FW_VER "HM-1.7"
+#define FW_VER "HM-1.7.2"
+#define SOUND_CLEAR 1u                             /* Hidden built-in Clear sound style (not exposed in UI) */
 static uint32_t ch_hide(uint32_t i);
 static void pal_load(void);
 static uint16_t crc16x(const uint8_t *p, uint32_t n);
@@ -1111,7 +1112,7 @@ static void bl_wake(void)
     }
 }
 static struct { uint32_t f, t; uint16_t level; } act[8];
-static uint32_t txing, tx_scans, tx_spent, ptt_low, before_fm, in_menu, menu_i, theme, ab, txp;
+static uint32_t txing, tx_scans, tx_spent, ptt_low, ptt_high, before_fm, in_menu, menu_i, theme, ab, txp;
 /* 7.1 */
 static uint32_t saver_off, ps_idle, ps_sleep, ps_win, ps_skip, ps_looked;     /* battery saver: see ps_step() */
 static uint32_t scan_grp, klock, rev;              /* scan group (Settings > Scan), keys locked, reverse */
@@ -1547,8 +1548,15 @@ static void sq_set(uint32_t f)                     /* the chip's squelch registe
         return;
     }
     sq_op = sq_fth(f, &r4f, &d);
-    rf_write(0x78, (sq_op << 8) | (sq_op - d));
-    rf_write(0x4F, cp4819 ? 0x302Fu : r4f);          /* 8.4c: the 4819 keeps the noise word of its own start-up list */
+    {
+        uint32_t cl = sq_op > 6u ? sq_op - 6u : 0u;    /* 3 dB RSSI hysteresis to prevent RX stutter on repeaters */
+        uint32_t r4f_use = cp4819 ? 0x302Fu : r4f;
+        uint32_t n_op = r4f_use & 0xFFu;
+        uint32_t n_cl = ((r4f_use >> 8) & 0xFFu) + 8u; /* Wider noise close margin while keeping idle quiet */
+        if (n_cl > 0x7Fu) n_cl = 0x7Fu;
+        rf_write(0x78, (sq_op << 8) | cl);
+        rf_write(0x4F, (n_cl << 8) | n_op);
+    }
 }
 static uint32_t sq_seen(uint32_t r)                /* one look: a signal? r = the reading just taken */
 {
@@ -1650,27 +1658,27 @@ static void rf_tune(void)
             rf_write(0x2B, am ? 0x0500u : 0x0000u);
         }
     }
-    if (!am_on) {                                  /* Unified clean FM audio baseline (Sound Style removed; 100% controlled by RX EQ) */
-        rf_write(0x2A, cp4819 ? 0x7400u : 0x6600u);
-        rf_write(0x2B, 0xC000u);                   /* 300Hz HPF ON, 3kHz LPF ON, FM De-emphasis ON */
-        rf_write(0x7E, 0x302Eu);
+    if (!am_on) {                                  /* Hidden built-in Clear sound style baseline + RX EQ */
+        rf_write(0x2A, SOUND_CLEAR ? 0x6600u : 0x7400u);
+        rf_write(0x2B, 0x0000u);                   /* 300Hz HPF ON, 3kHz LPF ON, FM De-emphasis ON (clean upper bits) */
+        rf_write(0x7E, SOUND_CLEAR ? 0x303Eu : 0x302Eu);
     } else if (cp4819) {                           /* 4819 AM baseline */
         rf_write(0x2A, 0x6600u);
         rf_write(0x2B, 0x0000u);
         rf_write(0x7E, 0x303Eu);
     }
-    if (!am_on && rx_eq) {                         /* HeiMao-UV32 v1.3 RX 6-band EQ: preserves 0x43 FM bits & keeps FM De-emphasis ON! */
+    if (!am_on && rx_eq) {                         /* HeiMao-UV32 RX 6-band EQ on top of Clear baseline */
         const int8_t *b = eq_curve(rx_eq, 0);
         int32_t lo = ((int32_t)b[0] * 3 + b[1]) >> 2;
         int32_t hi = ((int32_t)b[4] + (int32_t)b[5] * 3) >> 2;
         int32_t avg = ((int32_t)b[0] + b[1] + b[2] + b[3] + b[4] + b[5]) >> 3;
-        uint32_t r2b = 0xC000u;
+        uint32_t r2b = 0x0000u;
         uint32_t r43 = (RXM >= 2u && RXM != 3u) ? 0x4048u : 0x3028u;
         if (lo >= 3) r2b |= 0x0400u;               /* RX 300Hz HPF bypass -> warm deep bass (custom) */
         if (hi >= 4 || rx_eq == 1u || rx_eq == 2u) r2b |= 0x0200u; /* RX 3kHz LPF open -> crisp Voice / Treble (De-emphasis stays ON!) */
         rf_write(0x2B, r2b);
         if (hi <= -4 || rx_eq == 3u) rf_write(0x43, (r43 & ~0x01C0u) | (2u << 6));       /* Gentle 2.5 kHz soft AF rolloff, bit 5 intact */
-        rf_write(0x7E, (hi <= -4 || rx_eq == 3u) ? 0x301Eu : (lo >= 4 && hi <= -1) ? 0x3026u : (hi >= 3 || rx_eq == 1u || rx_eq == 2u) ? 0x303Eu : 0x302Eu);
+        rf_write(0x7E, (hi <= -4 || rx_eq == 3u) ? 0x301Eu : (lo >= 4 && hi <= -1) ? 0x3026u : 0x303Eu);
         {
             uint32_t r48 = rf_read(0x48);
             int32_t delta = (avg >> 1) + (rx_eq == 1u || rx_eq == 2u ? 1 : rx_eq == 3u ? -1 : 0);
@@ -1694,8 +1702,11 @@ static void rf_tune(void)
     }
     R32(GPIOC + BRR) = RX_A | RX_B | TX_A | TX_B;
     R32(GPIOC + BSRR) = f < 30000000u ? RX_A : RX_B;        /* PC0 = VHF path, confirmed on the radio */
-    rf_write(0x21, 0x06D8);                        /* DTMF detector, as the open UV-K5 firmware sets it */
-    rf_write(0x24, 0xC17F);
+    if (in_menu == 12u) {                          /* DTMF detector enabled ONLY inside SCR_DTMF tool */
+        rf_write(0x21, 0x06D8);
+        rf_write(0x24, 0xC17F);
+    } else
+        rf_write(0x24, 0x0000);                    /* Prevent voice false-triggering DTMF on Home screen */
     if (is_open)
         rf_audio(1);
     hi = lo = 0;
@@ -1779,7 +1790,7 @@ static void tx_start(void)
     if (!cp4819) {
         rf_write(0x31, rf_read(0x31) & 0xFFFEu);
         rf_write(0x42, 0x6B5A);
-        rf_write(0x2B, 0xC000u);
+        rf_write(0x2B, 0x0000u);
     } else
         rf_write(0x2B, rf_read(0x2B) & ~0x0007u);
     rf_write(0x2A, 0x7400);                        /* 8.5e: transmit filter word as the factory and OpenDMR set it while
@@ -1796,13 +1807,14 @@ static void tx_start(void)
     rf_write(0x30, 0x0000);
     rf_freq(f);
     rf_write(0x43, RXM == 2u ? 0x4048u : 0x3028u); /* 8.5: NFM transmits narrow too (12.5 kHz filter), as the stock radio */
+    tx_r40 = rf_read(0x40);
     if (cp4819) {                                  /* the band word in 0x40 gives way to the deviation while talking */
         rf_write(0x40, 0x34EA);
         rf_band = 0xFF;                            /* so the next receive set-up writes the band words again */
-    } else
+    } else {
         rf_write(0x30, rf_read(0x30) | 4u);
-    tx_r40 = rf_read(0x40);
-    rf_write(0x40, 0x34EA);                        /* Clean DM-32 standard transmit deviation baseline */
+        rf_write(0x40, (tx_r40 & 0xF000u) | 0x050Au); /* Preserve BK4829 high nibble with factory deviation */
+    }
     if (RXM == 2u) {                               /* narrow: half the deviation (2.5 kHz instead of 5) */
         uint32_t d = rf_read(0x40);
         rf_write(0x40, (d & 0xF000u) | ((d & 0x0FFFu) >> 1));
@@ -1823,7 +1835,7 @@ static void tx_start(void)
         rf_write(0x07, t[3]);
         rf_write(0x52, t[4]);
     }
-    rf_write(0x7D, 0xE340u | mic_gain());          /* Clean DM-32 mic word; TX EQ shapes tone cleanly */
+    rf_write(0x7D, 0xE940u | mic_gain());          /* Factory/Clear BK4829/FD6818 mic baseline (0xE9xx) */
     if (tx_eq) {                                   /* HeiMao-UV32 v1.3 TX 6-band EQ -> safe, audible BK4819/FD6818 DSP */
         const int8_t *b = eq_curve(tx_eq, 1);
         int32_t lo = ((int32_t)b[0] * 3 + b[1]) >> 2;
@@ -1833,27 +1845,26 @@ static void tx_start(void)
         uint32_t r2b = rf_read(0x2B) & ~0x0007u;
         uint32_t r43 = (RXM == 2u) ? 0x4048u : 0x3028u;
         if (lo >= 3) r2b |= 0x0004u;               /* TX 300Hz HPF bypass -> deep warm bass (custom) */
-        if (hi >= 3 || tx_eq == 1u || tx_eq == 2u) r2b |= 0x0002u; /* TX 3kHz LPF bypass -> crisp penetrating Voice / Treble */
+        /* Keep TX 3kHz LPF enabled (do not bypass bit 1) to prevent over-deviation cutting repeaters */
         if (hi <= -3 || lo - hi >= 5 || tx_eq == 3u)
             r2b |= 0x0001u;                        /* TX Pre-emphasis off -> silky soft vocals */
         rf_write(0x2B, r2b);
         if (hi <= -4 || tx_eq == 3u) rf_write(0x43, (r43 & ~0x01C0u) | (2u << 6)); /* Gentle 2.5 kHz soft TX rolloff, bit 5 intact */
         {
-            int32_t trim = avg + ((mid - lo) >> 2) + (tx_eq == 1u || tx_eq == 2u ? 2 : tx_eq == 3u ? -3 : 0);
-            if (trim < -4) trim = -4;
-            if (trim > 4) trim = 4;
+            int32_t trim = avg + ((mid - lo) >> 2) + (tx_eq == 3u ? -3 : 0);
+            if (trim < -3) trim = -3;
+            if (trim > 1) trim = 1;
             uint32_t r7d = rf_read(0x7D);
             int32_t mg = (int32_t)(r7d & 0x1Fu) + trim;
             if (mg < 0x0A) mg = 0x0A;
-            if (mg > 0x1F) mg = 0x1F;
+            if (mg > 0x1D) mg = 0x1D;
             rf_write(0x7D, (r7d & ~0x1Fu) | (uint32_t)mg);
-            if (trim) {
+            if (trim < 0) {
                 uint32_t r40 = rf_read(0x40);
                 int32_t dev = (int32_t)(r40 & 0x0FFFu);
-                int32_t dtrim = (dev * trim) >> 5; /* bounded ~±10% clean deviation trim */
+                int32_t dtrim = (dev * trim) >> 5; /* soft attenuation only; never overdrive FM deviation */
                 dev += dtrim;
                 if (dev < 0x240) dev = 0x240;
-                if (dev > 0x0E00) dev = 0x0E00;
                 rf_write(0x40, (r40 & 0xF000u) | (uint32_t)dev);
             }
         }
@@ -1870,9 +1881,10 @@ static void tx_start(void)
     if (!cp4819)
         rf_write(0x30, 0x0200);
     rf_write(0x30, 0xC1FE);
-    rf_write(0x50, 0x3B20);
+    delay_ms(8);                                   /* Let VCO/PLL settle before enabling PA and mic */
     rf_write(0x36, pa_reg(f));
     R32(GPIOC + BSRR) = (f < 30000000u ? TX_B : TX_A) | TXLED;      /* factory: PC2 for VHF, PC1 for UHF */
+    rf_write(0x50, 0x3B20);
     txing = 1;
     tx_scans = 0;
     if (burst && !tx_plain_ && !au_cb_tx(f)) {                     /* 1750 Hz for half a second, from tone generator 1 */
@@ -3485,6 +3497,7 @@ static void set_flush(void)
 static void ab_switch(void);
 /* ---- tools: signal hunter and spectrum ----------------------------------------------------------- */
 enum { SCR_HOME, SCR_MENU, SCR_HUNT, SCR_SPEC, SCR_APPS, SCR_GPS, SCR_RANGE, SCR_FLAP, SCR_WPT, SCR_SNAKE, SCR_TEXT, SCR_TET, SCR_DTMF, SCR_PAC, SCR_SAT, SCR_APRS, SCR_SMTR, SCR_OFFS, SCR_RPT, SCR_HW, SCR_FC, SCR_CLK, SCR_TOOLS, SCR_LOG, SCR_CW, SCR_REG, SCR_CHK, SCR_CHM, SCR_PAGER, SCR_BRI, SCR_SSTV };   /* values of in_menu: which screen is up */
+_Static_assert(SCR_DTMF == 12, "SCR_DTMF index mismatch");
 _Static_assert(SCR_CW == 24, "SCR_CW index mismatch");
 static void set_mode(uint32_t m);
 static void home_draw(void);
@@ -3941,6 +3954,11 @@ static void tool_close(void)
             fc_orig_freq = 0;
         }
         rf_tune();                                 /* 8.5: and the receive path back to the band tuned */
+    }
+    if (in_menu == SCR_DTMF) {
+        rf_write(0x24, 0x0000);
+        rf_write(0x3F, 0x0000);
+        rf_write(0x02, 0);
     }
     if (in_menu == SCR_TEXT)
         t_close();
@@ -7914,7 +7932,7 @@ static uint32_t lk_run(uint32_t how)                /* 0: from Tools, by cable; 
             continue;
         }
         if (cmd == 'V') {
-            static const uint8_t v[5] = { 0x06, 1, 7, 3, 0 };
+            static const uint8_t v[5] = { 0x06, 1, 7, 0x23, 0 }; /* v1.7.2: patch=2 in upper nibble of caps */
             for (r = 0; r < 4u; r++)
                 put(v[r]);
             put(NCHAN); put(NCHAN >> 8); put('H'); put('M');
@@ -8379,7 +8397,10 @@ static void t_modem_rx(void)
     } else
         t_common(34);
     rf_write(0x5E, (64u << 3) | 1u);
-    rf_write(0x3F, 0x3802 | (tail_on ? 0x0400u : 0) | (vox_lv ? 0x0020u : 0));   /* 8.0: + tail found, + VOX */
+    {
+        uint32_t irq_m = (in_menu != SCR_TEXT && tx_freq() != freq && !cid) ? 0x0000u : 0x3002u;
+        rf_write(0x3F, irq_m | (tail_on ? 0x0400u : 0) | (vox_lv ? 0x0020u : 0));   /* DTMF IRQ off on home screen */
+    }
     t_rxact = 0;
     t_rx_restart();
 }
@@ -8653,6 +8674,7 @@ static void t_modem_poll(void)
                 return;
             if (!wait) {
                 t_rxact = 0;
+                if (in_menu != SCR_TEXT) text_hush = 0;
                 t_rx_restart();
                 return;
             }
@@ -8673,19 +8695,19 @@ static void t_modem_poll(void)
             t_neg = (rf_read(0x0B) >> 7) & 1u;
             t_rxact = 1;
             t_rxi = 0;
-            wait = 350;
+            wait = 80;
         }
         if ((flags & 0x1000u) && t_rxact) {
             t_word();
-            wait = 350;
+            wait = 80;
         }
-        if ((flags & 0x0400u) && is_open && (rx_tone() || rx_dcs())) {   /* the other radio's tail tone: shut now */
-            text_hush = 20;
+        if ((flags & 0x0400u) && tail_on && is_open && (rx_tone() || rx_dcs())) {   /* the other radio's tail tone: shut now */
+            text_hush = 6;
             squelch(0);
         }
         if (flags & 0x0020u)                       /* VOX: a voice at the microphone */
             vox_hit = 1;
-        if (flags & 0x0800u)                       /* a DTMF digit */
+        if ((flags & 0x0800u) && in_menu == SCR_DTMF)   /* DTMF digits decoded ONLY inside DTMF tool */
             dtmf_got((rf_read(0x0B) >> 8) & 15u);
         if ((flags & 0x2000u) && t_rxact)
             while (t_rxi < (t_mdc ? 14u : 32u))
@@ -8694,6 +8716,7 @@ static void t_modem_poll(void)
             t_rx_restart();
         if (t_rxact && t_rxi >= (t_mdc ? 14u : 32u)) {
             t_rxact = 0;
+            if (in_menu != SCR_TEXT) text_hush = 0;
             R32(GPIOC + BSRR) = LAMP;
             if (t_mdc)
                 mdc_take();
@@ -9472,6 +9495,10 @@ static void dt_open(void)
     hint(6, 284, "0-9 * #: send that tone");
     hint(6, 301, "back: exit");
     dt_n = 0;
+    rf_write(0x21, 0x06D8);                        /* Enable DTMF detector only while DTMF tool is open */
+    rf_write(0x24, 0xC17F);
+    rf_write(0x3F, 0x0800);
+    rf_write(0x02, 0);
     dt_draw();
 }
 
@@ -10906,8 +10933,8 @@ static void bt_sub_key(uint32_t k)
    lost, and a text sent to this radio may need its second try. Settings > Saver (off unless switched on).
    The chip is the largest steady load after the screen light; how much this saves is not measured. */
 #define PS_IDLE 500u                               /* looks of 20 ms: ten seconds */
-#define PS_NAP  15u
-#define PS_WIN  2u
+#define PS_NAP  8u                                 /* 160 ms nap (reduced from 300 ms to avoid missing call starts) */
+#define PS_WIN  5u                                 /* 100 ms wake look window */
 static void wx_end(void);
 static void ps_wake(void)
 {
@@ -10916,7 +10943,7 @@ static void ps_wake(void)
     rf_tune();
     ps_sleep = 0;
     ps_skip = 1;                                   /* the first look after waking is left out: readings settle */
-    ps_win = sq_fac ? PS_WIN + 2u : PS_WIN;
+    ps_win = (rx_tone() || rx_dcs()) ? 12u : (sq_fac ? PS_WIN + 1u : PS_WIN);  /* 240 ms when tone/DCS needs lock */
     ps_looked = 0;
 }
 static void ps_kick(void)                          /* something happened: fully awake, and for a while */
@@ -10936,10 +10963,12 @@ static void ps_step(void)                          /* after every look at the si
     }
     if (dw_phase || wx_ph)
         return;
-    if (hi || (sq_fac && rssi >= sq_op)) {         /* something may be there: up for half a second more at least */
-        if (ps_idle > PS_IDLE - 25u)
-            ps_idle = PS_IDLE - 25u;
-        return;
+    {
+        uint32_t th_ps = sq_fac ? (sq_op > 6u ? sq_op - 6u : 0u) : (SQ_TH > 6u ? SQ_TH - 6u : 0u);
+        if (hi || sq_seen(rssi) || rssi >= th_ps) { /* any carrier present: stay fully awake so CTCSS/DCS can lock */
+            ps_idle = 0;
+            return;
+        }
     }
     if (ps_idle < PS_IDLE) {
         ps_idle++;
@@ -12943,7 +12972,7 @@ static void listen(void)
     if (dw_phase) {                                /* dual watch: a short look at the other side */
         uint32_t r = rf_read(0x67) & 0x1FFu;
         dw_hit = sq_seen(r) ? dw_hit + 1 : 0;
-        if (dw_hit >= 2u) {                        /* a signal there: that side becomes the one in use */
+        if (dw_hit >= 3u) {                        /* a signal there: that side becomes the one in use */
             ab_switch();
             t_bg_stop();                           /* the home-screen modem/DTMF listener is set up again for the new side */
             dw_hold = 150;
@@ -12958,27 +12987,28 @@ static void listen(void)
         }
         return;
     }
-    uint32_t need = (rx_tone() || rx_dcs()) && !mon, found, opn = 2;
+    uint32_t need = (rx_tone() || rx_dcs()) && !mon, found, sg = 0, opn = 2;
     uint32_t fmask = rx_dcs() ? ((mode == M_CH ? (CH(ch).flags & CH_RXSPLIT) : 1u) ? (rx_dcs_inv() ? 0x8000u : 0x4000u) : 0xC400u) : 0x0400u;
     if (sq_fac) {                                  /* Factory: the chip's decision, nothing else */
-        uint32_t f0c = rf_read(0x0C), sg = (f0c >> 1) & 1u;
+        uint32_t f0c = rf_read(0x0C);
+        sg = (f0c >> 1) & 1u;
         found = !need || (f0c & fmask);
         rssi = rf_read(0x67) & 0x1FFu;
         hi = sg && found ? hi + 1 : 0;
         lo = sg ? 0 : lo + 1;
-        opn = scanning ? 2u : 3u;
+        opn = 2u;
     } else {                                       /* Classic: the reading against 78 + 12 x level, as up to 7.2 */
         found = !need || (rf_read(0x0C) & fmask);
         rssi = rf_read(0x67) & 0x1FFu;
-        hi = rssi >= th && found ? hi + 1 : 0;
+        sg = rssi >= th;
+        hi = sg && found ? hi + 1 : 0;
         lo = rssi + 8u < th ? lo + 1 : 0;
     }
     tone_lost = found ? 0 : tone_lost + 1u;
     want = is_open;
     if (mon || (sql == 0 && !need))
         want = 1;
-    else if (need && is_open && tone_lost >= 2u)   /* carrier still there but the tone has gone (8.5c: 2 looks, was 15:
-                                                      a shorter tail on CTCSS and DCS channels) */
+    else if (need && is_open && tone_lost >= 8u)   /* carrier still there but tone gone (160 ms tolerance against fading) */
         want = 0;
     else if (hi >= opn)
         want = 1;
@@ -13065,9 +13095,11 @@ static void listen(void)
     if (dual && !scanning && !mon && sql && in_menu == SCR_HOME) {
         if (is_open)
             dw_hold = 150;                         /* stay three seconds after a signal ends */
+        else if (sg || hi)
+            dw_cnt = 0;                            /* carrier on main side: do not hop away while tone locks */
         else if (dw_hold)
             dw_hold--;
-        else if (++dw_cnt >= 15u) {                /* every 300 ms of quiet */
+        else if (++dw_cnt >= 25u) {                /* every 500 ms of quiet */
             dw_cnt = 0;
             dw_hit = 0;
             dw_phase = 1;
@@ -13398,7 +13430,7 @@ void main_c(void)
     other.mode = M_VFO;                           /* side B starts as a VFO on 145.000 */
     other.freq = other.vfo_f = 14500000u;
     tz12 = 20;                                    /* UTC+08 (Beijing) default */
-    saver_off = 0;                                /* Battery saver default ON */
+    saver_off = 1;                                /* Battery saver default OFF (reliable repeater RX; user-toggleable) */
     fmw_off = 1u;                                 /* 8.5: FM watch Off unless saved On */
     set_load();                                   /* then whatever was saved last time */
     if (mode == M_CH) {
@@ -13476,6 +13508,7 @@ void main_c(void)
                 if (!RX_LOCK)
                     tx_off = 0;                    /* saved again within two seconds by set_tick() */
                 sq_fac = 1;                        /* v1.1: upgrade to factory chip squelch on fresh flash */
+                saver_off = 1;                     /* v1.7.2: force battery saver OFF on upgrade for reliable repeater RX */
                 of_put(FL_WORD, st);
             }
         }
@@ -13587,9 +13620,15 @@ void main_c(void)
         if ((tick & 7u) == 0) {                   /* keys every 16 ms */
             /* The talk button shares its pin with the cable's data line, so it must read low for
                three looks in a row (48 ms) before it counts. */
-            uint32_t p;
-            ptt_low = (R16(GPIOA + IDR) & (1u << 10)) ? 0 : ptt_low + 1;
-            p = ptt_low >= 3u && !tx_off;            /* 8.2 TX off: the talk line is not even looked at (earbud adapters short it) */
+            uint32_t p, ptt_pin_low = !(R16(GPIOA + IDR) & (1u << 10));
+            if (ptt_pin_low) {
+                ptt_low++;
+                ptt_high = 0;
+            } else {
+                ptt_high++;
+                ptt_low = 0;
+            }
+            p = ptt ? (ptt_high < 4u && !tx_off) : (ptt_low >= 3u && !tx_off); /* 48ms press, 64ms release hysteresis */
             if (ptt_low == 3u && tx_off) {           /* 8.4c: but say why nothing happens, once a press */
                 if (in_menu) tool_close();
                 note(RX_LOCK ? "TX locked: this build" : "TX off: Settings > TX");
@@ -13699,15 +13738,20 @@ void main_c(void)
                 draw_name();
             if (txing || ptt) {                   /* nothing else happens while the button is held... */
                 knob_turned = 0;
-                if (txing && ptt) {                /* ...except DTMF digits, sent with the microphone muted */
-                    static uint32_t dt_x;      /* the last key seen XOR K_NONE, so that 0 (a fresh start) means no key */
+                if (txing && ptt) {                /* ...except DTMF digits, debounced 48 ms against RF EMI */
+                    static uint32_t dt_x, dt_cnt;
                     uint32_t kk = scan();
-                    if (kk != (dt_x ^ K_NONE)) {
-                        dt_x = kk ^ K_NONE;
-                        if (kk != K_NONE && kk != K_MULTI) {
-                            dtmf_ptt(kk);
-                            dt_x = 0;
+                    if (kk != K_NONE && kk != K_MULTI) {
+                        if (kk == (dt_x ^ K_NONE)) {
+                            if (++dt_cnt == 3u)
+                                dtmf_ptt(kk);
+                        } else {
+                            dt_x = kk ^ K_NONE;
+                            dt_cnt = 1u;
                         }
+                    } else {
+                        dt_x = 0;
+                        dt_cnt = 0;
                     }
                 }
                 continue;
@@ -13833,7 +13877,12 @@ void main_c(void)
         bt_tick();
         if (nb_left && !--nb_left && in_menu == SCR_HOME)
             home_draw();                           /* the message banner has had its time */
-        if (in_menu == SCR_TEXT) {
+        if (in_menu == SCR_DTMF) {
+        rf_write(0x24, 0x0000);
+        rf_write(0x3F, 0x0000);
+        rf_write(0x02, 0);
+    }
+    if (in_menu == SCR_TEXT) {
             if (!txing && !ptt)
                 t_poll();
         } else if (in_menu == SCR_APRS && ap_rx_on) {
@@ -13855,8 +13904,15 @@ void main_c(void)
                         ps_wake();
                 }
             } else {
-            if (in_menu == SCR_HOME && !scanning && !ptt && !wx_ph) {
-                if (!t_armed)                      /* texts heard on home too: modem on the current frequency */
+            if (in_menu == SCR_DTMF && !ptt && (rf_read(0x0C) & 1u)) {
+                rf_write(0x02, 0);
+                if (rf_read(0x02) & 0x0800u) {
+                    dtmf_got((rf_read(0x0B) >> 8) & 15u);
+                    dt_draw();
+                }
+            }
+            if (in_menu == SCR_HOME && !scanning && !ptt && !wx_ph && (tx_freq() == freq || cid || vox_lv || tail_on)) {
+                if (!t_armed)                      /* texts heard on home too: skip on repeater unless cid/vox/tail */
                     t_bg_arm();
                 if (!dw_phase)                     /* dual watch: not while the chip looks at the other side */
                     t_poll();

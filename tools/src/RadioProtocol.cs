@@ -48,7 +48,7 @@ namespace HeiMaoUV32Tool
         public bool Bluetooth = false;
         public bool GpsKeep = false;
         public byte TimeZone = 20;      // 20=UTC+8
-        public bool BatterySaver = true;
+        public bool BatterySaver = false;
         public byte TopKnob = 0;        // 0:Channels 1:Zones
         public byte RxEq = 1;           // 0..4 (1=Voice default)
         public byte TxEq = 1;           // 0..4 (1=Voice default)
@@ -169,7 +169,7 @@ namespace HeiMaoUV32Tool
     {
         public byte[] FlashId = new byte[3];
         public byte FlashStatus;
-        public byte VerMaj, VerMin, Caps;
+        public byte VerMaj, VerMin, VerPatch, Caps;
         public ushort ChannelCount;
         public bool IsHeiMao;
         public bool FontOk;
@@ -560,7 +560,7 @@ namespace HeiMaoUV32Tool
             var st = new RadioStatus();
             st.FlashId = new byte[] { h[0], h[1], h[2] };
             st.FlashStatus = h[3];
-            st.VerMaj = v[0]; st.VerMin = v[1]; st.Caps = v[2];
+            st.VerMaj = v[0]; st.VerMin = v[1]; st.VerPatch = (byte)(v[2] >> 4); st.Caps = (byte)(v[2] & 0x0F);
             st.ChannelCount = (ushort)(v[3] | (v[4] << 8));
             st.IsHeiMao = (v[5] == (byte)'H' && v[6] == (byte)'M');
 
