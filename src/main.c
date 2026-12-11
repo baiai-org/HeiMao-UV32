@@ -1567,6 +1567,41 @@ static uint32_t sq_look(uint32_t f)                /* by reading alone (range sc
     return sq_fac ? sq_fth(f, 0, 0) + 24u : SQ_TH;
 }
 
+/* What the chip's sub-audible detector holds with nothing but noise on the channel. Sampled while the squelch is
+   shut and kept as a small set: on one radio it has read 78.1 Hz and 107.3 Hz, and 107.3 is exactly a standard tone
+   (107.2), so one remembered value was not enough. A reading equal to any of them is the floor, not a tone. */
+static uint16_t tone_idle[4];
+static uint8_t tone_idle_n;
+/* The chip measures the sub-tone in register 0x68 (bit 15 clear = a reading, low 13 bits = Hz x 20.65). Return the
+   standard tone it matches, or 0. A reading only counts when a carrier is really there, when it is inside the CTCSS
+   band (62.5-254.1 Hz) and when it is not one of the floor values above. */
+static uint32_t tone_measure(void)
+{
+    uint32_t r, v = rf_read(0x68);
+    if (v & 0x8000u)
+        return 0;
+    v &= 0x1FFFu;
+    if (!v)
+        return 0;
+    for (uint32_t i = 0; i < tone_idle_n; i++)
+        if (tone_idle[i] == v)
+            return 0;
+    if ((rf_read(0x67) & 0x1FFu) < sq_look(freq))
+        return 0;
+    uint32_t t10 = udiv(v * 4843u, 10000, &r);
+    if (t10 < 620u || t10 > 2600u)
+        return 0;
+    uint32_t best = 0, bd = 11;
+    for (uint32_t i = 0; i < 50u; i++) {
+        uint32_t d = tone_regs[i][0] > t10 ? tone_regs[i][0] - t10 : t10 - tone_regs[i][0];
+        if (d < bd) {
+            bd = d;
+            best = i + 1u;
+        }
+    }
+    return best;
+}
+
 /* 8.4: the frequency the factory way (0x0800ED9C): moved by the radio's crystal trim from its calibration (memory
    chip 0xF216, 0-16, 8 = none; read at start-up by chx_init), 0.5 ppm a step, from the table at 0x08016578. */
 static uint8_t xt_x;                               /* the trim XOR 8, so that 0 (a fresh start) means 8 */
@@ -11346,6 +11381,17 @@ static void ck_key(uint32_t k)
 
 /* ---- Fast Copy frequency + CTCSS/DCS counter (K6-aligned) ------------------------------------------- */
 static uint32_t fc_last, fc_same, fc_n, fc_snap, fc_ctcss, fc_dcs, fc_dcs_inv, fc_scanning_tone;
+static uint32_t fc_tone_hits, fc_tone_last, fc_tone_at, fc_none_shown;
+/* text_c centres by the string's length, and ln still carries the blanks ln_clear() padded it with, which
+   pushed the tone line about four characters to the left. Drop them first so it sits in the middle. */
+static void fc_trim(void)
+{
+    uint32_t n = 0;
+    while (ln[n])
+        n++;
+    while (n && ln[n - 1u] == ' ')
+        ln[--n] = 0;
+}
 static void fc_show_tone(void)
 {
     uint32_t r;
@@ -11358,6 +11404,7 @@ static void fc_show_tone(void)
         ln[9] = '.';
         ln[10] = (char)('0' + r);
         ln_str(12, "Hz");
+        fc_trim();
         text_c(&F_MED, 192, ln, C_CYAN, C_BG);
     } else if (fc_dcs) {
         ln_str(0, "DCS D");
@@ -11365,9 +11412,10 @@ static void fc_show_tone(void)
         ln[6] = (char)('0' + ((fc_dcs >> 3) & 7u));
         ln[7] = (char)('0' + (fc_dcs & 7u));
         ln[8] = fc_dcs_inv ? 'I' : 'N';
+        fc_trim();
         text_c(&F_MED, 192, ln, C_CYAN, C_BG);
     } else if (fc_scanning_tone) {
-        text_c(&F_S8, 196, "Scanning CTCSS/DCS...", C_ORNG, C_BG);
+        text_c(&F_S8, 196, fc_none_shown ? "No sub-tone" : "Scanning CTCSS/DCS...", C_ORNG, C_BG);
     }
 }
 static void fc_show(uint32_t v)
@@ -11382,19 +11430,20 @@ static void fc_show(uint32_t v)
 static void fc_update(void)
 {
     if (fc_scanning_tone) {                        /* tuned to fc_snap: read CTCSS (0x68) & DCS (0x69/0x6A) */
-        uint32_t r, v = rf_read(0x68), best = 0, bd = 11;
-        if (!(v & 0x8000u)) {
-            uint32_t t10 = udiv((v & 0x1FFFu) * 4843u, 10000, &r);
-            for (uint32_t i = 0; i < 50u; i++) {
-                uint32_t d = tone_regs[i][0] > t10 ? tone_regs[i][0] - t10 : t10 - tone_regs[i][0];
-                if (d < bd) { bd = d; best = i + 1u; }
-            }
-        }
-        if (best) {
+        uint32_t best = tone_measure();
+        fc_tone_hits = best && best == fc_tone_last ? fc_tone_hits + 1u : 0;
+        fc_tone_last = best;
+        if (best && fc_tone_hits >= 6u) {          /* seven looks the same (about 1.8 s) before it is believed */
             fc_ctcss = best;
             fc_dcs = 0;
             fc_show_tone();
             return;
+        }
+        if (fc_tone_hits)                          /* still confirming: no DCS verdict yet */
+            return;
+        if (!fc_none_shown && up_s - fc_tone_at >= 15u) {   /* 15 s after the frequency locked and no sub-tone: say so */
+            fc_none_shown = 1;
+            fc_show_tone();
         }
         uint32_t hi = rf_read(0x69), code = 0, inv = 0;
         if (!(hi & 0x8000u)) {
@@ -11430,6 +11479,7 @@ static void fc_update(void)
             if (fc_same >= 2u) {                   /* locked! stop counter & switch to tone/DCS scan on fc_snap */
                 rf_write(0x32, 0x0244);
                 fc_scanning_tone = 1;
+                fc_tone_at = up_s;
                 freq = fc_snap;
                 rf_tune();
                 fc_show_tone();
@@ -11453,6 +11503,7 @@ static void fc_open(void)
         fc_orig_freq = freq;
     in_menu = SCR_FC;
     fc_last = fc_same = fc_n = fc_snap = fc_ctcss = fc_dcs = fc_dcs_inv = fc_scanning_tone = 0;
+    fc_tone_hits = fc_tone_last = fc_tone_at = fc_none_shown = 0;
     lcd_clear();
     status_top(0);
     text_c(&F_MED, 26, "Counter", C_TEXT, C_BG);
@@ -13053,19 +13104,24 @@ static void listen(void)
                 rf_write(0x13, agc[am_g]);
         }
     }
-    if (is_open && !mon && !at_off && ++at_tick >= 8u) {      /* auto tone: what the repeater sends */
-        uint32_t r, v = rf_read(0x68), best = 0, bd = 11;
-        at_tick = 0;
-        if (!(v & 0x8000u)) {
-            uint32_t t10 = udiv((v & 0x1FFFu) * 4843u, 10000, &r);
-            for (uint32_t i = 0; i < 50u; i++) {
-                uint32_t d = tone_regs[i][0] > t10 ? tone_regs[i][0] - t10 : t10 - tone_regs[i][0];
-                if (d < bd) {
-                    bd = d;
-                    best = i + 1u;
-                }
+    if (!is_open) {                                /* no signal: remember where the tone detector sits with nothing sent */
+        uint32_t r68 = rf_read(0x68);
+        uint32_t v68 = r68 & 0x1FFFu;
+        uint32_t i = 0;
+        if (!(r68 & 0x8000u) && v68) {
+            for (; i < tone_idle_n; i++)
+                if (tone_idle[i] == v68)
+                    break;
+            if (i == tone_idle_n) {                    /* a new one: remember it, four at most */
+                tone_idle[tone_idle_n & 3u] = (uint16_t)v68;
+                if (tone_idle_n < 4u)
+                    tone_idle_n++;
             }
         }
+    }
+    if (is_open && !mon && !at_off && ++at_tick >= 8u) {      /* auto tone: what the repeater sends */
+        uint32_t best = tone_measure();
+        at_tick = 0;
         if (!best && !rx_tone() && !rx_dcs()) {    /* no tone: perhaps a DCS code (bit 15 of 0x69 clear = found) */
             uint32_t hi = rf_read(0x69), code = 0;
             if (!(hi & 0x8000u)) {
