@@ -14,6 +14,7 @@ import sys
 # Deliberately excludes serial/BLE/AT/APRS protocol frames, debug logs,
 # assembly snippets, TTS phoneme tables, and standard radio acronyms (VFO/FM/AM/USB/CTCSS/DCS/APRS/GPS/DTMF).
 TRANSLATIONS = {
+    "No sub-tone": "无亚音",
     # --- APRS regions ---
     "N America": "北美",
     "Europe": "欧洲",
