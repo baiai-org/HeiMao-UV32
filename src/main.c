@@ -1567,16 +1567,12 @@ static uint32_t sq_look(uint32_t f)                /* by reading alone (range sc
     return sq_fac ? sq_fth(f, 0, 0) + 24u : SQ_TH;
 }
 
-/* What the chip's sub-audible detector holds with nothing but noise on the channel. Sampled while the squelch is
-   shut AND no carrier is there, and kept as a small ring: on one radio it has read 78.1 Hz and 107.3 Hz, and 107.3
-   is exactly a standard tone (107.2), so one remembered value was not enough. A value only counts once it has been
-   seen twice, so a genuine tone that happens to match one stray reading is not blacklisted. */
-static uint16_t tone_idle[4];
-static uint8_t tone_idle_hits[4];
-static uint8_t tone_idle_n, tone_idle_i;
+/* The detector's quiet-channel floor lives in tone_floor.h (it has its own test): a reading seen twice with no
+   carrier is the floor, not a tone. */
+#include "tone_floor.h"
 /* The chip measures the sub-tone in register 0x68 (bit 15 clear = a reading, low 13 bits = Hz x 20.65). Return the
    standard tone it matches, or 0. A reading only counts when the signal is at least `gate` (the caller's idea of
-   "a carrier is there"), when it is inside the CTCSS band (62.5-254.1 Hz) and when it is not a floor value above. */
+   "a carrier is there"), when it is inside the CTCSS band (62.5-254.1 Hz) and when it is not a floor value. */
 static uint32_t tone_measure(uint32_t gate)
 {
     uint32_t r, v = rf_read(0x68);
@@ -1585,9 +1581,8 @@ static uint32_t tone_measure(uint32_t gate)
     v &= 0x1FFFu;
     if (!v)
         return 0;
-    for (uint32_t i = 0; i < tone_idle_n; i++)
-        if (tone_idle_hits[i] >= 2u && tone_idle[i] == v)
-            return 0;
+    if (tone_floor_is(v))
+        return 0;
     if ((rf_read(0x67) & 0x1FFu) < gate)
         return 0;
     uint32_t t10 = udiv(v * 4843u, 10000, &r);
@@ -13106,26 +13101,8 @@ static void listen(void)
                 rf_write(0x13, agc[am_g]);
         }
     }
-    if (!is_open && !sg && !hi) {                  /* really nothing on the channel: only then is 0x68 the floor */
-        uint32_t r68 = rf_read(0x68);
-        uint32_t v68 = r68 & 0x1FFFu;
-        if (!(r68 & 0x8000u) && v68) {
-            uint32_t i = 0;
-            for (; i < tone_idle_n; i++)
-                if (tone_idle[i] == v68)
-                    break;
-            if (i == tone_idle_n) {                /* a new one: take the next slot of the ring */
-                i = tone_idle_i;
-                tone_idle[i] = (uint16_t)v68;
-                tone_idle_hits[i] = 0;
-                tone_idle_i = (uint8_t)((i + 1u) & 3u);
-                if (tone_idle_n < 4u)
-                    tone_idle_n++;
-            }
-            if (tone_idle_hits[i] < 255u)
-                tone_idle_hits[i]++;
-        }
-    }
+    if (!is_open && !sg && !hi)                    /* really nothing on the channel: only then is 0x68 the floor */
+        tone_floor_sample(rf_read(0x68));
     if (is_open && !mon && !at_off && ++at_tick >= 8u) {      /* auto tone: what the repeater sends */
         uint32_t best = tone_measure(sq_fac ? sq_fth(freq, 0, 0) : SQ_TH);
         at_tick = 0;
