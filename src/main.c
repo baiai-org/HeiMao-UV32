@@ -1568,14 +1568,16 @@ static uint32_t sq_look(uint32_t f)                /* by reading alone (range sc
 }
 
 /* What the chip's sub-audible detector holds with nothing but noise on the channel. Sampled while the squelch is
-   shut and kept as a small set: on one radio it has read 78.1 Hz and 107.3 Hz, and 107.3 is exactly a standard tone
-   (107.2), so one remembered value was not enough. A reading equal to any of them is the floor, not a tone. */
+   shut AND no carrier is there, and kept as a small ring: on one radio it has read 78.1 Hz and 107.3 Hz, and 107.3
+   is exactly a standard tone (107.2), so one remembered value was not enough. A value only counts once it has been
+   seen twice, so a genuine tone that happens to match one stray reading is not blacklisted. */
 static uint16_t tone_idle[4];
-static uint8_t tone_idle_n;
+static uint8_t tone_idle_hits[4];
+static uint8_t tone_idle_n, tone_idle_i;
 /* The chip measures the sub-tone in register 0x68 (bit 15 clear = a reading, low 13 bits = Hz x 20.65). Return the
-   standard tone it matches, or 0. A reading only counts when a carrier is really there, when it is inside the CTCSS
-   band (62.5-254.1 Hz) and when it is not one of the floor values above. */
-static uint32_t tone_measure(void)
+   standard tone it matches, or 0. A reading only counts when the signal is at least `gate` (the caller's idea of
+   "a carrier is there"), when it is inside the CTCSS band (62.5-254.1 Hz) and when it is not a floor value above. */
+static uint32_t tone_measure(uint32_t gate)
 {
     uint32_t r, v = rf_read(0x68);
     if (v & 0x8000u)
@@ -1584,9 +1586,9 @@ static uint32_t tone_measure(void)
     if (!v)
         return 0;
     for (uint32_t i = 0; i < tone_idle_n; i++)
-        if (tone_idle[i] == v)
+        if (tone_idle_hits[i] >= 2u && tone_idle[i] == v)
             return 0;
-    if ((rf_read(0x67) & 0x1FFu) < sq_look(freq))
+    if ((rf_read(0x67) & 0x1FFu) < gate)
         return 0;
     uint32_t t10 = udiv(v * 4843u, 10000, &r);
     if (t10 < 620u || t10 > 2600u)
@@ -11430,7 +11432,7 @@ static void fc_show(uint32_t v)
 static void fc_update(void)
 {
     if (fc_scanning_tone) {                        /* tuned to fc_snap: read CTCSS (0x68) & DCS (0x69/0x6A) */
-        uint32_t best = tone_measure();
+        uint32_t best = tone_measure(sq_look(freq));
         fc_tone_hits = best && best == fc_tone_last ? fc_tone_hits + 1u : 0;
         fc_tone_last = best;
         if (best && fc_tone_hits >= 6u) {          /* seven looks the same (about 1.8 s) before it is believed */
@@ -11441,7 +11443,7 @@ static void fc_update(void)
         }
         if (fc_tone_hits)                          /* still confirming: no DCS verdict yet */
             return;
-        if (!fc_none_shown && up_s - fc_tone_at >= 15u) {   /* 15 s after the frequency locked and no sub-tone: say so */
+        if (!fc_none_shown && !fc_ctcss && !fc_dcs && up_s - fc_tone_at >= 15u) {   /* 15 s after the frequency locked and no sub-tone: say so */
             fc_none_shown = 1;
             fc_show_tone();
         }
@@ -13104,23 +13106,28 @@ static void listen(void)
                 rf_write(0x13, agc[am_g]);
         }
     }
-    if (!is_open) {                                /* no signal: remember where the tone detector sits with nothing sent */
+    if (!is_open && !sg && !hi) {                  /* really nothing on the channel: only then is 0x68 the floor */
         uint32_t r68 = rf_read(0x68);
         uint32_t v68 = r68 & 0x1FFFu;
-        uint32_t i = 0;
         if (!(r68 & 0x8000u) && v68) {
+            uint32_t i = 0;
             for (; i < tone_idle_n; i++)
                 if (tone_idle[i] == v68)
                     break;
-            if (i == tone_idle_n) {                    /* a new one: remember it, four at most */
-                tone_idle[tone_idle_n & 3u] = (uint16_t)v68;
+            if (i == tone_idle_n) {                /* a new one: take the next slot of the ring */
+                i = tone_idle_i;
+                tone_idle[i] = (uint16_t)v68;
+                tone_idle_hits[i] = 0;
+                tone_idle_i = (uint8_t)((i + 1u) & 3u);
                 if (tone_idle_n < 4u)
                     tone_idle_n++;
             }
+            if (tone_idle_hits[i] < 255u)
+                tone_idle_hits[i]++;
         }
     }
     if (is_open && !mon && !at_off && ++at_tick >= 8u) {      /* auto tone: what the repeater sends */
-        uint32_t best = tone_measure();
+        uint32_t best = tone_measure(sq_fac ? sq_fth(freq, 0, 0) : SQ_TH);
         at_tick = 0;
         if (!best && !rx_tone() && !rx_dcs()) {    /* no tone: perhaps a DCS code (bit 15 of 0x69 clear = found) */
             uint32_t hi = rf_read(0x69), code = 0;
